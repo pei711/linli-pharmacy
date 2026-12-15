@@ -29,4 +29,14 @@ class FefoAllocatorTest {
         assertThrows(IllegalArgumentException.class, () -> plan(List.of(batch, batch), 3, today));
         assertThrows(IllegalArgumentException.class, () -> plan(List.of(batch), 0, today));
     }
+
+    @Test
+    void excludesFrozenAndNearExpiryBatchesInDynamicExpiryPlan() {
+        List<Allocation> result = planSaleable(List.of(
+                new SaleableBatch(1, today.plusDays(10), 10, false, true, 0),
+                new SaleableBatch(2, today.plusDays(20), 10, false, false, 30),
+                new SaleableBatch(3, today.plusDays(30), 4, false, false, 30),
+                new SaleableBatch(4, today.plusDays(45), 6, false, false, 30)), 5, today);
+        assertEquals(List.of(new Allocation(3, 4), new Allocation(4, 1)), result);
+    }
 }

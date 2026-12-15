@@ -65,18 +65,28 @@ public class PharmacyOrderService {
                                 rs.getObject("end_at", LocalDateTime.class)), request.activityId())
                 .stream().findFirst().orElseThrow(() -> new IllegalStateException("预约活动不存在"));
         LocalDate pickupCutoff = activity.endAt().plusDays(2).toLocalDate();
-        List<FefoAllocator.Batch> reservedBatches = jdbc.query(
-                "SELECT ab.batch_id,ib.expire_date,ab.remaining_qty,ib.quarantined_qty " +
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        List<FefoAllocator.SaleableBatch> reservedBatches = jdbc.query(
+                "SELECT ab.batch_id,ib.expire_date,ab.remaining_qty,ib.quarantined_qty,ib.recall_status,ib.sale_ban_days " +
                         "FROM seckill_activity_batch ab JOIN inventory_batch ib " +
                         "ON ib.id=ab.batch_id AND ib.store_id=ab.store_id AND ib.medicine_id=ab.medicine_id " +
-                        "WHERE ab.activity_id=? AND ab.remaining_qty>0 AND ib.expire_date>=? " +
-                        "ORDER BY ib.expire_date,ib.id FOR UPDATE",
-                (rs, rowNum) -> new FefoAllocator.Batch(rs.getLong("batch_id"),
-                        rs.getDate("expire_date").toLocalDate(), rs.getInt("remaining_qty"),
-                        rs.getInt("quarantined_qty") > 0), request.activityId(), pickupCutoff);
+                        "WHERE ab.activity_id=? AND ab.remaining_qty>0 AND ib.expire_date>=? AND ib.recall_status='NORMAL' " +
+                        "ORDER BY ib.id FOR UPDATE",
+                (rs, rowNum) -> new FefoAllocator.SaleableBatch(
+                        rs.getLong("batch_id"),
+                        rs.getDate("expire_date").toLocalDate(),
+                        rs.getInt("remaining_qty"),
+                        rs.getInt("quarantined_qty") > 0,
+                        !"NORMAL".equalsIgnoreCase(rs.getString("recall_status")),
+                        rs.getInt("sale_ban_days")),
+                request.activityId(), pickupCutoff);
+        Map<Long, Integer> saleBanByBatch = new java.util.HashMap<>();
+        for (FefoAllocator.SaleableBatch b : reservedBatches) {
+            saleBanByBatch.put(b.id(), b.saleBanDays());
+        }
         List<FefoAllocator.Allocation> allocations;
         try {
-            allocations = FefoAllocator.plan(reservedBatches, request.quantity(), LocalDate.now(BUSINESS_ZONE));
+            allocations = FefoAllocator.planSaleable(reservedBatches, request.quantity(), today);
         } catch (FefoAllocator.InsufficientStockException shortage) {
             jdbc.update("UPDATE seckill_request SET status='FAILED',reservation_state='RELEASE_PENDING', " +
                             "failure_code='BACKING_STOCK_MISMATCH' WHERE request_id=? AND status='PROCESSING'",
@@ -92,15 +102,18 @@ public class PharmacyOrderService {
                 request.userId(), request.quantity(), pickupExpiresAt);
 
         for (FefoAllocator.Allocation allocation : allocations) {
+            int banDays = saleBanByBatch.getOrDefault(allocation.batchId(), 0);
+            LocalDate banFloor = today.plusDays(banDays);
+            LocalDate effectiveFloor = pickupCutoff.isAfter(banFloor) ? pickupCutoff : banFloor;
             int activityBatchChanged = jdbc.update("UPDATE seckill_activity_batch SET remaining_qty=remaining_qty-? " +
                             "WHERE activity_id=? AND batch_id=? AND remaining_qty>=?",
                     allocation.quantity(), request.activityId(), allocation.batchId(), allocation.quantity());
             int inventoryChanged = jdbc.update("UPDATE inventory_batch SET activity_reserved_qty=activity_reserved_qty-?, " +
                             "order_reserved_qty=order_reserved_qty+?,version=version+1 " +
                             "WHERE id=? AND store_id=? AND medicine_id=? AND activity_reserved_qty>=? " +
-                            "AND expire_date>=? AND quarantined_qty=0",
+                            "AND expire_date>=? AND quarantined_qty=0 AND recall_status='NORMAL'",
                     allocation.quantity(), allocation.quantity(), allocation.batchId(), activity.storeId(),
-                    activity.medicineId(), allocation.quantity(), pickupCutoff);
+                    activity.medicineId(), allocation.quantity(), effectiveFloor);
             if (activityBatchChanged != 1 || inventoryChanged != 1) {
                 throw new IllegalStateException("活动预留批次状态在建单期间发生变化");
             }
@@ -168,20 +181,25 @@ public class PharmacyOrderService {
             throw new IllegalArgumentException("订单已超时，等待系统释放");
         }
         boolean activityOpen = "PUBLISHED".equals(order.activityStatus()) && now.isBefore(order.activityEndAt());
-        List<OrderBatch> batches = jdbc.query("SELECT obr.batch_id,obr.quantity,ib.expire_date,ib.quarantined_qty " +
+        List<OrderBatch> batches = jdbc.query(
+                "SELECT obr.batch_id,obr.quantity,ib.expire_date,ib.quarantined_qty,ib.sale_ban_days,ib.recall_status " +
                         "FROM order_batch_reservation obr JOIN inventory_batch ib ON ib.id=obr.batch_id " +
-                        "WHERE obr.order_no=? ORDER BY ib.expire_date,ib.id FOR UPDATE",
+                        "WHERE obr.order_no=? ORDER BY ib.id FOR UPDATE",
                 (rs, rowNum) -> new OrderBatch(rs.getLong("batch_id"), rs.getInt("quantity"),
-                        rs.getDate("expire_date").toLocalDate(), rs.getInt("quarantined_qty")), orderNo);
+                        rs.getDate("expire_date").toLocalDate(), rs.getInt("quarantined_qty"),
+                        rs.getInt("sale_ban_days"), rs.getString("recall_status")), orderNo);
         int returnedToActivity = 0;
         for (OrderBatch batch : batches) {
             boolean eligibleForActivity = activityOpen && batch.quarantinedQty() == 0
-                    && !batch.expireDate().isBefore(order.activityEndAt().plusDays(2).toLocalDate());
+                    && "NORMAL".equalsIgnoreCase(batch.recallStatus())
+                    && !batch.expireDate().isBefore(order.activityEndAt().plusDays(2).toLocalDate())
+                    && !batch.expireDate().isBefore(LocalDate.now(BUSINESS_ZONE).plusDays(Math.max(0, batch.saleBanDays())));
             String inventoryUpdate = eligibleForActivity
                     ? "UPDATE inventory_batch SET order_reserved_qty=order_reserved_qty-?,activity_reserved_qty=activity_reserved_qty+?,version=version+1 " +
                     "WHERE id=? AND order_reserved_qty>=?"
                     : "UPDATE inventory_batch SET order_reserved_qty=order_reserved_qty-?," +
-                    (batch.quarantinedQty() > 0 || batch.expireDate().isBefore(LocalDate.now(BUSINESS_ZONE))
+                    (batch.quarantinedQty() > 0 || !"NORMAL".equalsIgnoreCase(batch.recallStatus())
+                            || batch.expireDate().isBefore(LocalDate.now(BUSINESS_ZONE))
                             ? "quarantined_qty=quarantined_qty+?," : "available_qty=available_qty+?,") +
                     "version=version+1 WHERE id=? AND order_reserved_qty>=?";
             int changed = jdbc.update(inventoryUpdate, batch.quantity(), batch.quantity(), batch.batchId(), batch.quantity());
@@ -234,18 +252,30 @@ public class PharmacyOrderService {
         if (!order.pickupExpiresAt().isAfter(now)) {
             throw new IllegalArgumentException("订单已超时，等待系统释放");
         }
-        List<OrderBatch> batches = jdbc.query("SELECT obr.batch_id,obr.quantity,ib.expire_date,ib.quarantined_qty " +
-                        "FROM order_batch_reservation obr JOIN inventory_batch ib ON ib.id=obr.batch_id " +
-                        "WHERE obr.order_no=? ORDER BY ib.expire_date,ib.id FOR UPDATE",
-                (rs, rowNum) -> new OrderBatch(rs.getLong("batch_id"), rs.getInt("quantity"),
-                        rs.getDate("expire_date").toLocalDate(), rs.getInt("quarantined_qty")), orderNo);
+        List<OrderBatch> batches = jdbc.query(
+                        "SELECT obr.batch_id,obr.quantity,ib.expire_date,ib.quarantined_qty,ib.sale_ban_days,ib.recall_status " +
+                                "FROM order_batch_reservation obr JOIN inventory_batch ib ON ib.id=obr.batch_id " +
+                                "WHERE obr.order_no=? ORDER BY ib.id FOR UPDATE",
+                        (rs, rowNum) -> new OrderBatch(rs.getLong("batch_id"), rs.getInt("quantity"),
+                                rs.getDate("expire_date").toLocalDate(), rs.getInt("quarantined_qty"),
+                                rs.getInt("sale_ban_days"), rs.getString("recall_status")), orderNo);
+        if (batches.isEmpty()) {
+            throw new IllegalStateException("订单缺少可用批次预留，无法核销");
+        }
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
         for (OrderBatch batch : batches) {
+            if (!"NORMAL".equalsIgnoreCase(batch.recallStatus())) {
+                throw new IllegalStateException("核销批次已召回，拒绝核销");
+            }
+            LocalDate minAllowedExpiry = today.plusDays(Math.max(0, batch.saleBanDays()));
             int changed = jdbc.update("UPDATE inventory_batch SET on_hand_qty=on_hand_qty-?, " +
                             "order_reserved_qty=order_reserved_qty-?,version=version+1 " +
-                            "WHERE id=? AND on_hand_qty>=? AND order_reserved_qty>=? AND expire_date>=CURRENT_DATE AND quarantined_qty=0",
-                    batch.quantity(), batch.quantity(), batch.batchId(), batch.quantity(), batch.quantity());
+                            "WHERE id=? AND on_hand_qty>=? AND order_reserved_qty>=? " +
+                            "AND expire_date>=? AND quarantined_qty=0 AND recall_status='NORMAL'",
+                    batch.quantity(), batch.quantity(), batch.batchId(), batch.quantity(),
+                    batch.quantity(), minAllowedExpiry);
             if (changed != 1) {
-                throw new IllegalStateException("核销批次不可售或库存不一致，事务回滚");
+                throw new IllegalStateException("核销批次已召回、进入临期禁售期或库存不一致，事务回滚");
             }
             jdbc.update("INSERT INTO stock_movement(store_id,medicine_id,batch_id,movement_type,quantity,reference_id) " +
                             "VALUES (?,?,?,'SALE_OUT',?,?)",
@@ -257,6 +287,9 @@ public class PharmacyOrderService {
     }
 
     private void invalidateCatalogAfterCommit(long storeId) {
+        if (cache == null) {
+            return;
+        }
         cache.deleteAfterCommit(PharmacyCatalogService.medicinesCacheKey(storeId));
         cache.deleteAfterCommit(PharmacyCatalogService.activitiesCacheKey(storeId));
     }
@@ -281,7 +314,8 @@ public class PharmacyOrderService {
     private record OrderLifecycle(String orderNo, String requestId, long activityId, long storeId,
                                   long medicineId, long userId, int quantity, String status,
                                   LocalDateTime pickupExpiresAt, String activityStatus, LocalDateTime activityEndAt) { }
-    private record OrderBatch(long batchId, int quantity, LocalDate expireDate, int quarantinedQty) { }
+    private record OrderBatch(long batchId, int quantity, LocalDate expireDate, int quarantinedQty,
+                              int saleBanDays, String recallStatus) { }
     private record Activity(long storeId, long medicineId, LocalDateTime endAt) { }
     private record Request(String requestId, long activityId, long userId, int quantity, String status,
                            LocalDateTime expiresAt, String orderNo) { }

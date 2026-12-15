@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hmdp.pharmacy.medicine.MedicineService;
 import com.hmdp.utils.UserHolder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
@@ -13,7 +14,9 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.multipart.MultipartFile;
@@ -42,14 +45,28 @@ public class InboundDocumentService {
     private final MedicineService medicines;
     private final ObjectMapper mapper;
     private final RestClient ocrClient;
+    private final AiInboundBulkheadExecutor bulkhead;
+    private final TransactionTemplate txTemplate;
 
     public InboundDocumentService(JdbcTemplate jdbc, MedicineService medicines, ObjectMapper mapper,
                                   RestClient.Builder restClientBuilder,
                                   @Value("${app.pharmacy.ocr.service-url:http://localhost:8090}") String ocrServiceUrl) {
+        this(jdbc, medicines, mapper, restClientBuilder, ocrServiceUrl,
+                new AiInboundBulkheadExecutor(4, 4, 8, 5000L), null);
+    }
+
+    @Autowired
+    public InboundDocumentService(JdbcTemplate jdbc, MedicineService medicines, ObjectMapper mapper,
+                                  RestClient.Builder restClientBuilder,
+                                  @Value("${app.pharmacy.ocr.service-url:http://localhost:8090}") String ocrServiceUrl,
+                                  AiInboundBulkheadExecutor bulkhead,
+                                  @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.medicines = medicines;
         this.mapper = mapper;
         this.ocrClient = restClientBuilder.baseUrl(ocrServiceUrl).build();
+        this.bulkhead = bulkhead;
+        this.txTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
     }
 
     public Map<String, Object> recognize(long storeId, MultipartFile file) {
@@ -75,12 +92,12 @@ public class InboundDocumentService {
         multipart.part("file", resource).contentType(MediaType.parseMediaType(contentType));
         final JsonNode ocrResult;
         try {
-            ocrResult = ocrClient.post()
+            ocrResult = bulkhead.executeWithIsolation(() -> ocrClient.post()
                     .uri("/v1/inbound-documents/recognize")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(multipart.build())
                     .retrieve()
-                    .body(JsonNode.class);
+                    .body(JsonNode.class));
         } catch (RestClientException failure) {
             throw new OcrServiceUnavailableException("OCR 服务暂不可用，请稍后重试或手动登记批次；库存未变更", failure);
         }
@@ -139,7 +156,7 @@ public class InboundDocumentService {
             if (!candidates.isArray()) candidates = mapper.createArrayNode().add(candidates);
             return Map.of("documentId", document.id(), "storeId", document.storeId(),
                     "candidate", candidates.path(0), "candidates", candidates, "ocrText", document.ocrText(),
-                    "status", document.status());
+                    "version", document.version(), "status", document.status());
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("入库候选数据损坏", failure);
         }
@@ -172,42 +189,107 @@ public class InboundDocumentService {
     }
 
     @Transactional
+    public long updateDraftSnapshot(long documentId, long expectedVersion, String updatedCandidateJson) {
+        if (updatedCandidateJson == null || updatedCandidateJson.isBlank()) {
+            throw new IllegalArgumentException("草稿内容不能为空");
+        }
+        try {
+            mapper.readTree(updatedCandidateJson);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalArgumentException("草稿 JSON 格式无效", failure);
+        }
+        return runInTx(() -> {
+            InboundDocument document = loadDocument(documentId, true);
+            medicines.requireOwner(document.storeId());
+            if (!"PENDING_REVIEW".equals(document.status())) {
+                throw new IllegalStateException("该入库单已处理，不能修改草稿");
+            }
+            if (document.version() != expectedVersion) {
+                throw new IllegalStateException("草稿版本已过期（当前版本 " + document.version() + "），请刷新重新审核");
+            }
+            int updated = jdbc.update(
+                    "UPDATE inbound_document SET candidate_json=?, version=version+1 " +
+                            "WHERE id=? AND store_id=? AND status='PENDING_REVIEW' AND version=?",
+                    updatedCandidateJson, documentId, document.storeId(), expectedVersion);
+            if (updated != 1) {
+                throw new IllegalStateException("草稿版本已过期，请刷新重新审核");
+            }
+            return expectedVersion + 1;
+        });
+    }
+
+    @Transactional
     public long confirm(long documentId, ReviewCommand command) {
         return confirmItems(documentId, List.of(command)).get(0);
     }
 
     @Transactional
     public List<Long> confirmItems(long documentId, List<ReviewCommand> commands) {
-        InboundDocument document = loadDocument(documentId, true);
-        medicines.requireOwner(document.storeId());
-        if (!"PENDING_REVIEW".equals(document.status())) throw new IllegalStateException("该入库单已处理，不能重复入账");
+        return confirmItemsWithVersion(documentId, null, null, commands);
+    }
+
+    @Transactional
+    public List<Long> confirmItemsWithVersion(long documentId, Long expectedVersion, String receiptBizKey,
+                                              List<ReviewCommand> commands) {
         if (commands == null || commands.isEmpty() || commands.size() > 100) {
             throw new IllegalArgumentException("入库商品行数必须在 1 到 100 行之间");
         }
-        long reviewerId = requireUserId();
-        List<Long> batchIds = new ArrayList<>();
-        for (ReviewCommand command : commands) {
-            if (command == null) throw new IllegalArgumentException("入库商品行不能为空");
-            validate(command);
-            String medicineSpecification = medicineBelongsToStore(document.storeId(), command.medicineId());
-            if (!normalize(command.specification()).equals(normalize(medicineSpecification))) {
-                throw new IllegalArgumentException("入库规格与所选门店商品档案不一致，请选择正确 SKU 或修正商品档案");
-            }
-            long batchId = medicines.receiveBatch(document.storeId(), command.medicineId(), command.batchNo().strip(),
-                    command.productionDate(), command.expireDate(), command.quantity());
-            jdbc.update("INSERT INTO inbound_document_review " +
-                            "(document_id,store_id,reviewer_id,medicine_id,batch_no,production_date,expire_date,quantity,purchase_unit_price,inventory_batch_id,correction_note) " +
-                            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    documentId, document.storeId(), reviewerId, command.medicineId(), command.batchNo().strip(),
-                    command.productionDate(), command.expireDate(), command.quantity(), command.purchaseUnitPrice(), batchId,
-                    command.correctionNote() == null ? "" : command.correctionNote().strip());
-            batchIds.add(batchId);
+        String normalizedReceiptKey = (receiptBizKey == null || receiptBizKey.isBlank()) ? null : receiptBizKey.strip();
+        if (normalizedReceiptKey != null && normalizedReceiptKey.length() > 128) {
+            throw new IllegalArgumentException("收货幂等键长度不能超过 128");
         }
-        int updated = jdbc.update("UPDATE inbound_document SET status='CONFIRMED',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,inventory_batch_id=? " +
-                        "WHERE id=? AND store_id=? AND status='PENDING_REVIEW'",
-                reviewerId, batchIds.get(0), documentId, document.storeId());
-        if (updated != 1) throw new IllegalStateException("入库单状态已变化，请刷新后重试");
-        return List.copyOf(batchIds);
+        return runInTx(() -> {
+            InboundDocument document = loadDocument(documentId, true);
+            medicines.requireOwner(document.storeId());
+            if (!"PENDING_REVIEW".equals(document.status())) {
+                throw new IllegalStateException("该入库单已处理，不能重复入账");
+            }
+            if (expectedVersion != null && document.version() != expectedVersion) {
+                throw new IllegalStateException("入库草稿版本已变更（当前版本 " + document.version() + "），已拦截过期审批");
+            }
+            if (normalizedReceiptKey != null) {
+                Integer dupCount = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM inbound_document_review WHERE store_id=? AND receipt_biz_key=?",
+                        Integer.class, document.storeId(), normalizedReceiptKey);
+                if (dupCount != null && dupCount > 0) {
+                    throw new IllegalStateException("该收货单据已入账，已拦截重复入库");
+                }
+            }
+            long reviewerId = requireUserId();
+            List<Long> batchIds = new ArrayList<>();
+            for (ReviewCommand command : commands) {
+                if (command == null) throw new IllegalArgumentException("入库商品行不能为空");
+                validate(command);
+                String medicineSpecification = medicineBelongsToStore(document.storeId(), command.medicineId());
+                if (!DrugSpecificationValidator.matches(command.specification(), medicineSpecification)) {
+                    throw new IllegalArgumentException("入库规格与所选门店商品档案不一致，请选择正确 SKU 或修正商品档案");
+                }
+                long batchId = medicines.receiveBatch(document.storeId(), command.medicineId(), command.batchNo().strip(),
+                        command.productionDate(), command.expireDate(), command.quantity());
+                jdbc.update("INSERT INTO inbound_document_review " +
+                                "(document_id,store_id,reviewer_id,medicine_id,batch_no,production_date,expire_date,quantity,purchase_unit_price,inventory_batch_id,correction_note,receipt_biz_key) " +
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        documentId, document.storeId(), reviewerId, command.medicineId(), command.batchNo().strip(),
+                        command.productionDate(), command.expireDate(), command.quantity(), command.purchaseUnitPrice(), batchId,
+                        command.correctionNote() == null ? "" : command.correctionNote().strip(), normalizedReceiptKey);
+                batchIds.add(batchId);
+            }
+            long casVersion = expectedVersion != null ? expectedVersion : document.version();
+            int updated = jdbc.update(
+                    "UPDATE inbound_document SET status='CONFIRMED',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP," +
+                            "inventory_batch_id=?,receipt_biz_key=?,version=version+1 " +
+                            "WHERE id=? AND store_id=? AND status='PENDING_REVIEW' AND version=?",
+                    reviewerId, batchIds.get(0), normalizedReceiptKey, documentId, document.storeId(), casVersion);
+            if (updated != 1) throw new IllegalStateException("入库单状态或版本已变化，请刷新后重试");
+            return List.copyOf(batchIds);
+        });
+    }
+
+    private <T> T runInTx(java.util.function.Supplier<T> action) {
+        if (txTemplate == null) {
+            return action.get();
+        }
+        return txTemplate.execute(status -> action.get());
     }
 
     @Transactional
@@ -225,7 +307,7 @@ public class InboundDocumentService {
     }
 
     private InboundDocument loadDocument(long id, boolean lock) {
-        String sql = "SELECT id,store_id,status,candidate_json,ocr_text FROM inbound_document WHERE id=?" +
+        String sql = "SELECT id,store_id,status,candidate_json,ocr_text,version,receipt_biz_key FROM inbound_document WHERE id=?" +
                 (lock ? " FOR UPDATE" : "");
         List<InboundDocument> rows = jdbc.query(sql, DOCUMENT_MAPPER, id);
         if (rows.isEmpty()) throw new IllegalArgumentException("入库单不存在");
@@ -303,10 +385,12 @@ public class InboundDocumentService {
 
     private static final RowMapper<InboundDocument> DOCUMENT_MAPPER = (rs, rowNum) ->
             new InboundDocument(rs.getLong("id"), rs.getLong("store_id"), rs.getString("status"),
-                    rs.getString("candidate_json"), rs.getString("ocr_text"));
+                    rs.getString("candidate_json"), rs.getString("ocr_text"),
+                    rs.getLong("version"), rs.getString("receipt_biz_key"));
 
     public record ReviewCommand(long medicineId, String specification, String batchNo, LocalDate productionDate,
                                 LocalDate expireDate, int quantity, BigDecimal purchaseUnitPrice,
                                 String correctionNote) { }
-    private record InboundDocument(long id, long storeId, String status, String candidateJson, String ocrText) { }
+    private record InboundDocument(long id, long storeId, String status, String candidateJson,
+                                   String ocrText, long version, String receiptBizKey) { }
 }

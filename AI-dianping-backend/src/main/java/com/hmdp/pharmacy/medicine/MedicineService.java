@@ -76,10 +76,10 @@ public class MedicineService {
         if (batchNo == null || batchNo.isBlank() || batchNo.length() > 100) {
             throw new IllegalArgumentException("批次号无效");
         }
-        Integer medicineCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM pharmacy_medicine WHERE id=? AND store_id=? AND enabled=TRUE FOR UPDATE",
-                Integer.class, medicineId, storeId);
-        if (medicineCount == null || medicineCount != 1) {
+        List<Long> medicineRows = jdbc.queryForList(
+                "SELECT id FROM pharmacy_medicine WHERE id=? AND store_id=? AND enabled=TRUE FOR UPDATE",
+                Long.class, medicineId, storeId);
+        if (medicineRows.size() != 1) {
             throw new IllegalArgumentException("商品不存在或不属于该门店");
         }
         KeyHolder key = new GeneratedKeyHolder();

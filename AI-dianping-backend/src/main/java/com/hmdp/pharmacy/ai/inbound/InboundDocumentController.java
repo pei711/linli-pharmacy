@@ -40,10 +40,14 @@ public class InboundDocumentController {
                                  @NotNull LocalDate expireDate,
                                  @NotNull @Positive Integer quantity,
                                  @NotNull @DecimalMin("0.00") BigDecimal purchaseUnitPrice,
-                                 @Size(max = 1000) String correctionNote) { }
+                                 @Size(max = 1000) String correctionNote,
+                                 Long expectedVersion,
+                                 @Size(max = 128) String receiptBizKey) { }
 
     public record RejectRequest(@NotBlank @Size(max = 1000) String reason) { }
-    public record ConfirmItemsRequest(@NotEmpty @Size(max = 100) List<@NotNull @Valid ConfirmRequest> items) { }
+    public record ConfirmItemsRequest(@NotEmpty @Size(max = 100) List<@NotNull @Valid ConfirmRequest> items,
+                                      Long expectedVersion,
+                                      @Size(max = 128) String receiptBizKey) { }
 
     @PostMapping("/recognize")
     public Result recognize(@RequestParam @Positive long storeId, @RequestPart("file") MultipartFile file) {
@@ -57,20 +61,29 @@ public class InboundDocumentController {
 
     @PostMapping("/{documentId}/confirm")
     public Result confirm(@PathVariable @Positive long documentId, @Valid @RequestBody ConfirmRequest request) {
-        long batchId = service.confirm(documentId, new InboundDocumentService.ReviewCommand(
-                request.medicineId(), request.specification(), request.batchNo(), request.productionDate(),
-                request.expireDate(), request.quantity(), request.purchaseUnitPrice(), request.correctionNote()));
+        long batchId = service.confirmItemsWithVersion(
+                documentId,
+                request.expectedVersion(),
+                request.receiptBizKey(),
+                List.of(new InboundDocumentService.ReviewCommand(
+                        request.medicineId(), request.specification(), request.batchNo(), request.productionDate(),
+                        request.expireDate(), request.quantity(), request.purchaseUnitPrice(), request.correctionNote()))
+        ).get(0);
         return Result.ok(batchId);
     }
 
     @PostMapping("/{documentId}/confirm-items")
     public Result confirmItems(@PathVariable @Positive long documentId,
                                @Valid @RequestBody ConfirmItemsRequest request) {
-        List<Long> batchIds = service.confirmItems(documentId, request.items().stream()
-                .map(item -> new InboundDocumentService.ReviewCommand(item.medicineId(), item.specification(),
-                        item.batchNo(), item.productionDate(), item.expireDate(), item.quantity(),
-                        item.purchaseUnitPrice(), item.correctionNote()))
-                .toList());
+        List<Long> batchIds = service.confirmItemsWithVersion(
+                documentId,
+                request.expectedVersion(),
+                request.receiptBizKey(),
+                request.items().stream()
+                        .map(item -> new InboundDocumentService.ReviewCommand(item.medicineId(), item.specification(),
+                                item.batchNo(), item.productionDate(), item.expireDate(), item.quantity(),
+                                item.purchaseUnitPrice(), item.correctionNote()))
+                        .toList());
         return Result.ok(batchIds);
     }
 

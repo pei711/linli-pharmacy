@@ -1,6 +1,8 @@
 package com.hmdp.pharmacy.activity;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -8,6 +10,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Slf4j
@@ -23,10 +26,23 @@ public class ReservationRecoveryJob {
 
     private final PharmacyRequestService requests;
     private final StringRedisTemplate redis;
+    private final ActivityRedisService activityRedis;
+    private final int stockBuckets;
 
     public ReservationRecoveryJob(PharmacyRequestService requests, StringRedisTemplate redis) {
+        this(requests, redis, new ActivityRedisService(redis), ActivityRedisService.DEFAULT_STOCK_BUCKETS);
+    }
+
+    @Autowired
+    public ReservationRecoveryJob(
+            PharmacyRequestService requests,
+            StringRedisTemplate redis,
+            ActivityRedisService activityRedis,
+            @Value("${app.pharmacy.seckill.stock-buckets:" + ActivityRedisService.DEFAULT_STOCK_BUCKETS + "}") int stockBuckets) {
         this.requests = requests;
         this.redis = redis;
+        this.activityRedis = activityRedis;
+        this.stockBuckets = Math.max(1, stockBuckets);
     }
 
     @Scheduled(fixedDelayString = "${app.pharmacy.seckill.reconciliation-delay-ms:5000}")
@@ -45,6 +61,37 @@ public class ReservationRecoveryJob {
                 log.error("恢复药房预约请求失败 requestId={}", candidate.requestId(), ex);
             }
         }
+    }
+
+    /** Periodically detects and repairs drift between Redis sharded stock buckets and MySQL remaining quota. */
+    @Scheduled(fixedDelayString = "${app.pharmacy.seckill.drift-reconcile-delay-ms:15000}")
+    public int reconcileStockDrift() {
+        final List<PharmacyRequestService.ActivityStockSnapshot> snapshots;
+        try {
+            snapshots = requests.findPublishedActivityStockSnapshots();
+        } catch (RuntimeException ex) {
+            log.error("读取已发布活动库存快照失败", ex);
+            return 0;
+        }
+        int repaired = 0;
+        for (PharmacyRequestService.ActivityStockSnapshot snap : snapshots) {
+            try {
+                Integer actualRedisStock = activityRedis.readTotalBucketStock(snap.activityId());
+                if (actualRedisStock == null) {
+                    continue;
+                }
+                int expectedRedisStock = Math.max(0, snap.dbRemainingQty() - snap.inFlightRedisReservedQty());
+                if (actualRedisStock != expectedRedisStock) {
+                    activityRedis.syncBucketStock(snap.activityId(), expectedRedisStock);
+                    repaired++;
+                    log.warn("检测到活动库存缓存与数据库偏差并已补偿对齐 activityId={} actualRedis={} expectedRedis={}",
+                            snap.activityId(), actualRedisStock, expectedRedisStock);
+                }
+            } catch (RuntimeException ex) {
+                log.error("对账活动缓存偏差失败 activityId={}", snap.activityId(), ex);
+            }
+        }
+        return repaired;
     }
 
     private void reconcile(PharmacyRequestService.RequestCandidate candidate) {
@@ -78,13 +125,18 @@ public class ReservationRecoveryJob {
     private void release(PharmacyRequestService.RequestCandidate candidate) {
         String activityId = Long.toString(candidate.activityId());
         String requestId = candidate.requestId();
+        List<String> keys = new ArrayList<>(6 + stockBuckets);
+        keys.add("pharmacy:seckill:stock:" + activityId);
+        keys.add("pharmacy:seckill:status:" + activityId);
+        keys.add("pharmacy:seckill:activity:" + activityId);
+        keys.add("pharmacy:seckill:user:" + activityId);
+        keys.add("pharmacy:seckill:reservation:" + requestId);
+        keys.add("pharmacy:seckill:pending:" + activityId);
+        if (stockBuckets > 1) {
+            keys.addAll(ActivityRedisService.stockBucketKeys(candidate.activityId(), stockBuckets));
+        }
         Long result = redis.execute(RELEASE_SCRIPT,
-                List.of("pharmacy:seckill:stock:" + activityId,
-                        "pharmacy:seckill:status:" + activityId,
-                        "pharmacy:seckill:activity:" + activityId,
-                        "pharmacy:seckill:user:" + activityId,
-                        "pharmacy:seckill:reservation:" + requestId,
-                        "pharmacy:seckill:pending:" + activityId),
+                keys,
                 requestId, Long.toString(candidate.userId()));
         if (result != null && result == 1L) {
             requests.markReleased(requestId);

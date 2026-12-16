@@ -1,5 +1,6 @@
 -- Atomically admit one authenticated user's request to a published pharmacy activity.
--- MySQL intent is written before this script. MySQL remains the final inventory ledger.
+-- Supports sharded stock buckets (KEYS[10..9+N]) with empty-bucket drift scanning,
+-- while remaining backward-compatible with legacy single-key invocation (#KEYS == 9).
 -- Return codes: 0 accepted, 1 idempotent replay, 2 user already reserved,
 -- 3 sold out, 4 activity unavailable, 5 not started, 6 ended, 7 rate limited,
 -- 8 invalid request or inconsistent Redis state.
@@ -67,15 +68,46 @@ if activityCount > tonumber(ARGV[8]) or ipCount > tonumber(ARGV[9]) or userCount
     return 7
 end
 
-local available = tonumber(redis.call('GET', KEYS[1]))
-if not available or available < quantity then
-    return 3
+local bucketCount = #KEYS - 9
+local chosenBucketIdx = nil
+if bucketCount > 0 then
+    local hash = 0
+    for i = 1, #userId do
+        hash = (hash * 31 + string.byte(userId, i)) % 2147483647
+    end
+    local startIdx = (hash % bucketCount) + 1
+    for offset = 0, bucketCount - 1 do
+        local idx = ((startIdx - 1 + offset) % bucketCount) + 1
+        local bucketStock = tonumber(redis.call('GET', KEYS[9 + idx]))
+        if bucketStock and bucketStock >= quantity then
+            chosenBucketIdx = idx
+            break
+        end
+    end
+    if not chosenBucketIdx then
+        return 3
+    end
+    redis.call('DECRBY', KEYS[9 + chosenBucketIdx], quantity)
+    local mirror = tonumber(redis.call('GET', KEYS[1]))
+    if mirror and mirror >= quantity then
+        redis.call('DECRBY', KEYS[1], quantity)
+    end
+else
+    local available = tonumber(redis.call('GET', KEYS[1]))
+    if not available or available < quantity then
+        return 3
+    end
+    redis.call('DECRBY', KEYS[1], quantity)
 end
 
-redis.call('DECRBY', KEYS[1], quantity)
 redis.call('HSET', KEYS[4], userId, requestId)
-redis.call('HSET', KEYS[5], 'requestId', requestId, 'activityId', ARGV[6], 'userId', userId,
-    'quantity', quantity, 'state', 'PROCESSING', 'expiresAt', expiresAt)
+if chosenBucketIdx then
+    redis.call('HSET', KEYS[5], 'requestId', requestId, 'activityId', ARGV[6], 'userId', userId,
+        'quantity', quantity, 'state', 'PROCESSING', 'expiresAt', expiresAt, 'bucketIdx', chosenBucketIdx - 1)
+else
+    redis.call('HSET', KEYS[5], 'requestId', requestId, 'activityId', ARGV[6], 'userId', userId,
+        'quantity', quantity, 'state', 'PROCESSING', 'expiresAt', expiresAt)
+end
 redis.call('EXPIRE', KEYS[4], ARGV[11])
 redis.call('EXPIRE', KEYS[5], ARGV[11])
 redis.call('ZADD', KEYS[6], expiresAt, requestId)

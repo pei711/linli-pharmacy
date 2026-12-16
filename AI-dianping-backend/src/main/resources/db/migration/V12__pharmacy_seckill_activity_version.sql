@@ -1,0 +1,2 @@
+ALTER TABLE seckill_activity
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;

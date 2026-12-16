@@ -124,8 +124,7 @@ public class PharmacyOrderService {
                     activity.storeId(), activity.medicineId(), allocation.batchId(), allocation.quantity(),
                     "ORDER:" + orderNo);
         }
-        if (jdbc.update("UPDATE seckill_activity SET remaining_qty=remaining_qty-? " +
-                        "WHERE id=? AND remaining_qty>=?", request.quantity(), request.activityId(), request.quantity()) != 1) {
+        if (!deductActivityRemainingOptimistically(request.activityId(), request.quantity())) {
             throw new IllegalStateException("活动剩余库存与订单不一致");
         }
         if (jdbc.update("UPDATE seckill_request SET status='SUCCESS',reservation_state='CONSUMED',order_no=? " +
@@ -294,6 +293,28 @@ public class PharmacyOrderService {
         cache.deleteAfterCommit(PharmacyCatalogService.activitiesCacheKey(storeId));
     }
 
+    private boolean deductActivityRemainingOptimistically(long activityId, int quantity) {
+        final int maxAttempts = 5;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            ActivityVersionRow snapshot = jdbc.query(
+                    "SELECT remaining_qty, version FROM seckill_activity WHERE id=?",
+                    (rs, rowNum) -> new ActivityVersionRow(rs.getInt("remaining_qty"), rs.getLong("version")),
+                    activityId)
+                    .stream().findFirst().orElse(null);
+            if (snapshot == null || snapshot.remainingQty() < quantity) {
+                return false;
+            }
+            int updated = jdbc.update(
+                    "UPDATE seckill_activity SET remaining_qty=remaining_qty-?, version=version+1 " +
+                            "WHERE id=? AND remaining_qty>=? AND version=?",
+                    quantity, activityId, quantity, snapshot.version());
+            if (updated == 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void insertOutbox(String eventType, String aggregateType, String aggregateId,
                               String dedupeKey, Object payload) {
         try {
@@ -317,6 +338,7 @@ public class PharmacyOrderService {
     private record OrderBatch(long batchId, int quantity, LocalDate expireDate, int quarantinedQty,
                               int saleBanDays, String recallStatus) { }
     private record Activity(long storeId, long medicineId, LocalDateTime endAt) { }
+    private record ActivityVersionRow(int remainingQty, long version) { }
     private record Request(String requestId, long activityId, long userId, int quantity, String status,
                            LocalDateTime expiresAt, String orderNo) { }
 }

@@ -162,7 +162,37 @@ public class PharmacyRequestService {
         }
     }
 
+    /** Transitions an INITIALIZING request directly to PROCESSING for DB fallback (no Redis reservation held). */
+    @Transactional
+    public void acceptForDbFallback(String requestId) {
+        jdbc.update("UPDATE seckill_request SET status='PROCESSING',reservation_state='NONE' " +
+                        "WHERE request_id=? AND status='INITIALIZING'",
+                requestId);
+    }
+
+    @Transactional
+    public void failDbFallback(String requestId, String failureCode) {
+        jdbc.update("UPDATE seckill_request SET status='FAILED',failure_code=? " +
+                        "WHERE request_id=? AND status='PROCESSING' AND reservation_state='NONE'",
+                failureCode, requestId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ActivityStockSnapshot> findPublishedActivityStockSnapshots() {
+        return jdbc.query(
+                "SELECT a.id AS activity_id, a.remaining_qty AS db_remaining_qty, " +
+                        "COALESCE((SELECT SUM(r.quantity) FROM seckill_request r " +
+                        "WHERE r.activity_id=a.id AND r.status='PROCESSING' AND r.reservation_state='RESERVED'), 0) " +
+                        "AS in_flight_reserved_qty " +
+                        "FROM seckill_activity a WHERE a.status='PUBLISHED'",
+                (rs, rowNum) -> new ActivityStockSnapshot(
+                        rs.getLong("activity_id"),
+                        rs.getInt("db_remaining_qty"),
+                        rs.getInt("in_flight_reserved_qty")));
+    }
+
     public record Intent(String requestId, String status, boolean created) { }
+    public record ActivityStockSnapshot(long activityId, int dbRemainingQty, int inFlightRedisReservedQty) { }
     public record RequestView(String requestId, long activityId, long userId, int quantity,
                               String status, String orderNo, String failureCode, LocalDateTime expiresAt) { }
     public record RequestCandidate(String requestId, long activityId, long userId, int quantity,

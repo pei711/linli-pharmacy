@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 500">
+  <rect width="620" height="500" rx="12" fill="#e8e7d5"/>
+  <circle cx="468" cy="105" r="60" fill="#e7c792"/>
+  <path d="M0 365 Q150 338 300 365 T620 353 V500 H0Z" fill="#c4d1bb"/>
+  <path d="M0 406 Q190 379 350 407 T620 392 V500 H0Z" fill="#a7bba0"/>
+  <rect x="123" y="141" width="376" height="270" rx="4" fill="#faf4e6"/>
+  <path d="M103 143 L145 92 H478 L519 143Z" fill="#a95e46"/>
+  <path d="M119 143 H502 V182 Q487 196 471 182 Q455 196 439 182 Q423 196 407 182 Q391 196 375 182 Q359 196 343 182 Q327 196 311 182 Q295 196 279 182 Q263 196 247 182 Q231 196 215 182 Q199 196 183 182 Q167 196 151 182 Q135 196 119 182Z" fill="#c17759"/>
+  <path d="M151 143 H183 V182 Q167 196 151 182ZM215 143 H247 V182 Q231 196 215 182ZM279 143 H311 V182 Q295 196 279 182ZM343 143 H375 V182 Q359 196 343 182ZM407 143 H439 V182 Q423 196 407 182ZM471 143 H502 V182 Q487 196 471 182Z" fill="#f4e8d5"/>
+  <rect x="164" y="214" width="124" height="112" fill="#557f70"/><rect x="171" y="221" width="110" height="98" fill="#c9ded1"/><path d="M226 221 V319 M171 270 H281" stroke="#f9f3e5" stroke-width="6"/>
+  <rect x="328" y="205" width="112" height="206" fill="#537b6b"/><rect x="337" y="214" width="94" height="188" fill="#b8d1c3"/><path d="M384 214 V402" stroke="#f5eee0" stroke-width="5"/><circle cx="394" cy="315" r="4" fill="#36584a"/>
+  <rect x="233" y="98" width="156" height="38" rx="3" fill="#f8efdb"/><text x="311" y="124" text-anchor="middle" font-family="serif" font-size="23" font-weight="bold" fill="#315e4d">邻 里 药 房</text>
+  <path d="M48 409 Q53 338 81 308 Q76 365 68 409 M68 370 Q25 354 22 324 Q53 331 68 360 M72 350 Q100 310 120 315 Q111 348 72 367" fill="#719476"/>
+  <path d="M510 409 Q521 350 548 326 Q540 378 535 409 M537 372 Q575 342 594 351 Q578 381 536 387" fill="#648b70"/>
+  <rect x="137" y="404" width="349" height="9" rx="4" fill="#d9c9ae"/><path d="M0 450 Q130 430 260 453 T620 448" fill="none" stroke="#e6e4cf" stroke-width="3" opacity=".6"/>
+</svg>

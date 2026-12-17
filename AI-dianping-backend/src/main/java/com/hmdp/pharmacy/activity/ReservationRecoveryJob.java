@@ -28,9 +28,15 @@ public class ReservationRecoveryJob {
     private final StringRedisTemplate redis;
     private final ActivityRedisService activityRedis;
     private final int stockBuckets;
+    private final int initializingGraceSeconds;
 
     public ReservationRecoveryJob(PharmacyRequestService requests, StringRedisTemplate redis) {
-        this(requests, redis, new ActivityRedisService(redis), ActivityRedisService.DEFAULT_STOCK_BUCKETS);
+        this(requests, redis, new ActivityRedisService(redis), ActivityRedisService.DEFAULT_STOCK_BUCKETS, 30);
+    }
+
+    public ReservationRecoveryJob(PharmacyRequestService requests, StringRedisTemplate redis,
+                                  ActivityRedisService activityRedis, int stockBuckets) {
+        this(requests, redis, activityRedis, stockBuckets, 30);
     }
 
     @Autowired
@@ -38,18 +44,20 @@ public class ReservationRecoveryJob {
             PharmacyRequestService requests,
             StringRedisTemplate redis,
             ActivityRedisService activityRedis,
-            @Value("${app.pharmacy.seckill.stock-buckets:" + ActivityRedisService.DEFAULT_STOCK_BUCKETS + "}") int stockBuckets) {
+            @Value("${app.pharmacy.seckill.stock-buckets:" + ActivityRedisService.DEFAULT_STOCK_BUCKETS + "}") int stockBuckets,
+            @Value("${app.pharmacy.seckill.recovery-initializing-grace-seconds:30}") int initializingGraceSeconds) {
         this.requests = requests;
         this.redis = redis;
         this.activityRedis = activityRedis;
         this.stockBuckets = Math.max(1, stockBuckets);
+        this.initializingGraceSeconds = Math.max(0, initializingGraceSeconds);
     }
 
     @Scheduled(fixedDelayString = "${app.pharmacy.seckill.reconciliation-delay-ms:5000}")
     public void reconcile() {
         final List<PharmacyRequestService.RequestCandidate> candidates;
         try {
-            candidates = requests.findRecoveryCandidates(100);
+            candidates = requests.findRecoveryCandidates(100, initializingGraceSeconds);
         } catch (RuntimeException ex) {
             log.error("读取待恢复的药房预约请求失败", ex);
             return;
@@ -81,7 +89,18 @@ public class ReservationRecoveryJob {
                     continue;
                 }
                 int expectedRedisStock = Math.max(0, snap.dbRemainingQty() - snap.inFlightRedisReservedQty());
-                if (actualRedisStock != expectedRedisStock) {
+                // INITIALIZING requests may already have deducted Redis stock without yet
+                // being counted as in-flight in MySQL, and the DB snapshot and Redis read
+                // are not atomic with each other. Rewriting buckets mid-flight therefore
+                // chases a moving target and can itself create drift (observed as a
+                // persistent off-by-one after drain). Only two repairs are safe:
+                //  1. Redis holds MORE than DB can explain (oversell risk): clamp down.
+                //  2. Activity is quiescent (nothing in flight): full alignment.
+                // Redis holding less is conservative (at most temporary under-selling)
+                // and is left for the quiescent repair.
+                boolean quiescent = snap.inFlightRedisReservedQty() == 0 && snap.initializingQty() == 0;
+                boolean inflated = actualRedisStock > expectedRedisStock + snap.initializingQty();
+                if (quiescent ? actualRedisStock != expectedRedisStock : inflated) {
                     activityRedis.syncBucketStock(snap.activityId(), expectedRedisStock);
                     repaired++;
                     log.warn("检测到活动库存缓存与数据库偏差并已补偿对齐 activityId={} actualRedis={} expectedRedis={}",

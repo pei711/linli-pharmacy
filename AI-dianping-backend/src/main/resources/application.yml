@@ -10,6 +10,12 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
     username: ${DB_USERNAME:hmdp}
     password: ${DB_PASSWORD:hmdp_dev_password}
+    hikari:
+      # Entry path runs two short transactions per reservation; the framework
+      # default pool of 10 saturated (active=10, waiting=37) at 50 concurrent
+      # clients in the benchmark. See docs/PERFORMANCE_BENCHMARK.md.
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -17,8 +23,8 @@ spring:
       password: ${REDIS_PASSWORD:}
       lettuce:
         pool:
-          max-active: 10
-          max-idle: 10
+          max-active: ${REDIS_POOL_MAX_ACTIVE:32}
+          max-idle: ${REDIS_POOL_MAX_IDLE:16}
           min-idle: 1
           time-between-eviction-runs: 10s
       database: 0
@@ -64,7 +70,10 @@ app:
       ip-rate-per-second: ${PHARMACY_IP_RATE_PER_SECOND:10}
       user-rate-per-second: ${PHARMACY_USER_RATE_PER_SECOND:5}
       reconciliation-delay-ms: ${PHARMACY_RECONCILIATION_DELAY_MS:5000}
-      outbox-relay-delay-ms: ${PHARMACY_OUTBOX_RELAY_DELAY_MS:1000}
+      outbox-relay-delay-ms: ${PHARMACY_OUTBOX_RELAY_DELAY_MS:200}
+      outbox-relay-batch-size: ${PHARMACY_OUTBOX_RELAY_BATCH_SIZE:200}
+      consumer-concurrency: ${PHARMACY_CONSUMER_CONCURRENCY:3}
+      recovery-initializing-grace-seconds: ${PHARMACY_RECOVERY_GRACE_SECONDS:30}
       requested-topic: ${PHARMACY_REQUESTED_TOPIC:pharmacy-seckill-requested}
       order-topic: ${PHARMACY_ORDER_TOPIC:pharmacy-order-events}
   auth:

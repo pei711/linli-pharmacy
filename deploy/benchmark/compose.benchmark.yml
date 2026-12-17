@@ -1,0 +1,95 @@
+# Benchmark stack for docs/PERFORMANCE_BENCHMARK.md reproduction.
+#
+# NOTE: the published numbers were measured with native processes on one VM
+# (no Docker available there): MySQL 8.4.6 / Redis 7.4.2 / Kafka 4.3.1 /
+# Temurin JDK 21, all on 127.0.0.1. This compose file mirrors versions,
+# ports and the test-only limiter overrides so the same scripts can run
+# against containers; absolute numbers will differ with container CPU/IO
+# limits and volume placement. MySQL data volume placement matters: the
+# report documents a btrfs-fsync-bound probe vs the overlay-backed main
+# matrix. Synthetic data only; never point this at production.
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--innodb-buffer-pool-size=1G", "--max-connections=300",
+              "--slow-query-log=ON", "--long-query-time=0.1"]
+    environment:
+      MYSQL_ROOT_PASSWORD: bench_root_local_only
+      MYSQL_DATABASE: hmdp_bench
+      MYSQL_USER: bench
+      MYSQL_PASSWORD: benchpass_local_only
+      TZ: Asia/Shanghai
+    ports: ["127.0.0.1:13306:3306"]
+    volumes: ["bench_mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec",
+              "--maxmemory", "1gb", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: ["bench_redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  kafka:
+    image: apache/kafka:4.3.1
+    hostname: kafka
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:19092,PLAINTEXT_HOST://127.0.0.1:19093"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:29093"
+      KAFKA_LISTENERS: "CONTROLLER://:29093,PLAINTEXT://:19092,PLAINTEXT_HOST://:19093"
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+    ports: ["127.0.0.1:19093:19093"]
+    volumes: ["bench_kafka:/tmp/kraft-combined-logs"]
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.server-test
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx1g"
+      DB_URL: jdbc:mysql://mysql:3306/hmdp_bench?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      DB_USERNAME: bench
+      DB_PASSWORD: benchpass_local_only
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      APP_AUTH_EXPOSE_CODE: "true"
+      PHARMACY_FLYWAY_ENABLED: "true"
+      PHARMACY_SECKILL_ENABLED: "true"
+      # Test-only overrides (recorded in the report): raise admission
+      # limiters so the benchmark measures the reservation path itself,
+      # and extend request TTL so PROCESSING backlog is not expired
+      # mid-drain. All other settings stay at application defaults.
+      PHARMACY_ACTIVITY_RATE_PER_SECOND: "1000000"
+      PHARMACY_IP_RATE_PER_SECOND: "1000000"
+      PHARMACY_USER_RATE_PER_SECOND: "1000000"
+      PHARMACY_REQUEST_TTL_SECONDS: "3600"
+      APP_PHARMACY_SECKILL_TOKEN_BUCKET_CAPACITY: "10000000"
+      APP_PHARMACY_SECKILL_TOKEN_BUCKET_REFILL_PER_SECOND: "1000000"
+      APP_PHARMACY_SECKILL_STOCK_BUCKETS: "${BENCH_STOCK_BUCKETS:-4}"
+      SERVER_PORT: "18081"
+    ports: ["127.0.0.1:18081:18081"]
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka: {condition: service_started}
+volumes:
+  bench_mysql:
+  bench_redis:
+  bench_kafka:

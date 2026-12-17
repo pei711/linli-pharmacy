@@ -48,7 +48,7 @@ public class PharmacyOrderConsumer {
                 // MySQL already committed. Retrying is safe: the consumer loads the existing order by requestId.
                 throw new IllegalStateException("MySQL order committed but Redis status update needs retry");
             }
-            log.info("药房预约订单创建完成 requestId={} orderNo={}", result.requestId(), result.orderNo());
+            log.debug("药房预约订单创建完成 requestId={} orderNo={}", result.requestId(), result.orderNo());
         }
         acknowledgment.acknowledge();
     }

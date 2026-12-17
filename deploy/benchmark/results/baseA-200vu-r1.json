@@ -1,0 +1,307 @@
+{
+ "name": "baseA-200vu-r1",
+ "vus": 200,
+ "duration_s": 30,
+ "iterations": 0,
+ "stock": 200000,
+ "batches": 1,
+ "per_user_limit": 1,
+ "quantity": 1,
+ "buckets": 4,
+ "meta": {
+  "phase": "baseline",
+  "scenario": "A"
+ },
+ "started_at": "2026-12-17T13:45:52+0000",
+ "activity_id": 2,
+ "mysql_before": {
+  "Com_commit": 3,
+  "Com_rollback": 0,
+  "Created_tmp_disk_tables": 0,
+  "Innodb_row_lock_current_waits": 0,
+  "Innodb_row_lock_time": 1150,
+  "Innodb_row_lock_waits": 68,
+  "Questions": 20353,
+  "Slow_queries": 13,
+  "Threads_connected": 11,
+  "Threads_running": 2
+ },
+ "redis_before": {
+  "used_memory": 28856416,
+  "total_commands_processed": 82019,
+  "used_cpu_sys": 0.683228,
+  "used_cpu_user": 1.265958,
+  "keyspace_hits": 28208,
+  "keyspace_misses": 2202,
+  "evalsha": {
+   "calls": 3967,
+   "usec": 646421,
+   "usec_per_call": 162.95,
+   "rejected_calls": 0,
+   "failed_calls": 6
+  },
+  "eval": {
+   "calls": 6,
+   "usec": 1525,
+   "usec_per_call": 254.17,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  },
+  "hgetall": {
+   "calls": 2165,
+   "usec": 91971,
+   "usec_per_call": 42.48,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  },
+  "expire": {
+   "calls": 4001,
+   "usec": 11506,
+   "usec_per_call": 2.88,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  }
+ },
+ "load_elapsed_s": 33.03258562088013,
+ "k6": {
+  "data_received": {
+   "count": 1931291,
+   "rate": 62701.420933996196
+  },
+  "http_req_failed": {
+   "rate": 0,
+   "passes": 0,
+   "fails": 5318
+  },
+  "vus": {
+   "value": 200,
+   "min": 200,
+   "max": 200
+  },
+  "http_req_receiving": {
+   "min": 0.012939,
+   "med": 0.06764600000000001,
+   "p(90)": 1.4585433,
+   "p(95)": 2.664585449999999,
+   "p(99)": 13.218372319999899,
+   "max": 102.03015,
+   "avg": 1.0579473738247467
+  },
+  "http_req_connecting": {
+   "p(99)": 67.06970245999999,
+   "max": 82.958074,
+   "avg": 0.9583618890560359,
+   "min": 0,
+   "med": 0,
+   "p(90)": 0,
+   "p(95)": 0
+  },
+  "vus_max": {
+   "min": 200,
+   "max": 200,
+   "value": 200
+  },
+  "http_reqs": {
+   "count": 5318,
+   "rate": 172.6545386101793
+  },
+  "http_req_sending": {
+   "max": 76.099311,
+   "avg": 0.20427346408424246,
+   "min": 0.004968,
+   "med": 0.018708,
+   "p(90)": 0.042072000000000005,
+   "p(95)": 0.13929049999999993,
+   "p(99)": 1.7040607299999995
+  },
+  "lat_all_ms": {
+   "p(95)": 2422.8942938999994,
+   "p(99)": 4702.6811356,
+   "max": 6931.550187,
+   "avg": 1137.5676946895414,
+   "min": 26.113463,
+   "med": 979.3123995000001,
+   "p(90)": 1976.9073024000002
+  },
+  "http_req_tls_handshaking": {
+   "p(95)": 0,
+   "p(99)": 0,
+   "max": 0,
+   "avg": 0,
+   "min": 0,
+   "med": 0,
+   "p(90)": 0
+  },
+  "http_req_waiting": {
+   "avg": 1136.3054738516369,
+   "min": 26.036208,
+   "med": 977.9165115,
+   "p(90)": 1975.3276191,
+   "p(95)": 2422.390859799999,
+   "p(99)": 4702.01141649,
+   "max": 6931.123907
+  },
+  "iteration_duration": {
+   "max": 7007.663439,
+   "avg": 1139.25047097612,
+   "min": 26.855346,
+   "med": 979.5734110000001,
+   "p(90)": 1977.1564243,
+   "p(95)": 2423.182325649999,
+   "p(99)": 4705.79775942
+  },
+  "lat_accepted_ms": {
+   "avg": 1137.5676946895414,
+   "min": 26.113463,
+   "med": 979.3123995000001,
+   "p(90)": 1976.9073024000002,
+   "p(95)": 2422.8942938999994,
+   "p(99)": 4702.6811356,
+   "max": 6931.550187
+  },
+  "http_req_duration{expected_response:true}": {
+   "avg": 1137.5676946895414,
+   "min": 26.113463,
+   "med": 979.3123995000001,
+   "p(90)": 1976.9073024000002,
+   "p(95)": 2422.8942938999994,
+   "p(99)": 4702.6811356,
+   "max": 6931.550187
+  },
+  "http_req_blocked": {
+   "max": 82.980489,
+   "avg": 0.9837611120721964,
+   "min": 0.001042,
+   "med": 0.004367,
+   "p(90)": 0.0075513,
+   "p(95)": 0.021186149999999505,
+   "p(99)": 67.09424010999999
+  },
+  "data_sent": {
+   "rate": 46444.07088613823,
+   "count": 1430542
+  },
+  "http_req_duration": {
+   "p(95)": 2422.8942938999994,
+   "p(99)": 4702.6811356,
+   "max": 6931.550187,
+   "avg": 1137.5676946895414,
+   "min": 26.113463,
+   "med": 979.3123995000001,
+   "p(90)": 1976.9073024000002
+  },
+  "iterations": {
+   "count": 5318,
+   "rate": 172.6545386101793
+  },
+  "biz_accepted": {
+   "count": 5318,
+   "rate": 172.6545386101793
+  }
+ },
+ "counts_at_load_end": {
+  "PROCESSING|None": 5254,
+  "SUCCESS|None": 64
+ },
+ "drain_s": 293.69191884994507,
+ "total_s": 326.9739830493927,
+ "counts_final": {
+  "SUCCESS|None": 5318
+ },
+ "mysql_after": {
+  "Com_commit": 3,
+  "Com_rollback": 0,
+  "Created_tmp_disk_tables": 0,
+  "Innodb_row_lock_current_waits": 0,
+  "Innodb_row_lock_time": 1922,
+  "Innodb_row_lock_waits": 151,
+  "Questions": 128622,
+  "Slow_queries": 73,
+  "Threads_connected": 11,
+  "Threads_running": 2
+ },
+ "redis_after": {
+  "used_memory": 30907888,
+  "total_commands_processed": 301153,
+  "used_cpu_sys": 2.632716,
+  "used_cpu_user": 3.811288,
+  "keyspace_hits": 97903,
+  "keyspace_misses": 7521,
+  "evalsha": {
+   "calls": 25239,
+   "usec": 3305656,
+   "usec_per_call": 130.97,
+   "rejected_calls": 0,
+   "failed_calls": 6
+  },
+  "eval": {
+   "calls": 6,
+   "usec": 1525,
+   "usec_per_call": 254.17,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  },
+  "hgetall": {
+   "calls": 7483,
+   "usec": 205710,
+   "usec_per_call": 27.49,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  },
+  "expire": {
+   "calls": 25337,
+   "usec": 197621,
+   "usec_per_call": 7.8,
+   "rejected_calls": 0,
+   "failed_calls": 0
+  }
+ },
+ "reconcile": {
+  "activity": {
+   "total_qty": 200000,
+   "remaining_qty": 194682,
+   "per_user_limit": 1
+  },
+  "orders": {
+   "c": 5318,
+   "qty": "5318",
+   "users": 5318,
+   "reqs": 5318
+  },
+  "by_status": {
+   "SUCCESS": {
+    "c": 5318,
+    "qty": "5318"
+   }
+  },
+  "batch_remaining_sum": "194682",
+  "batch_reserved_sum": "200000",
+  "redis_mirror": 194682,
+  "redis_buckets": [
+   48671,
+   48671,
+   48670,
+   48670
+  ],
+  "redis_bucket_sum": 194682,
+  "checks": {
+   "orders_not_exceed_stock": true,
+   "one_order_per_user": true,
+   "no_duplicate_orders": true,
+   "no_negative_inventory": true,
+   "db_remaining_eq_batch_sum": true,
+   "db_remaining_eq_total_minus_success": true,
+   "redis_mirror_eq_db": true,
+   "redis_buckets_eq_db": true,
+   "no_pending_requests": true,
+   "outbox_drained": true,
+   "fefo_expiry_ok": true
+  }
+ },
+ "derived": {
+  "http_qps": 160.9925441815386,
+  "accepted_tps": 160.9925441815386,
+  "orders": 5318,
+  "order_tps_overall": 16.26429097019827
+ }
+}

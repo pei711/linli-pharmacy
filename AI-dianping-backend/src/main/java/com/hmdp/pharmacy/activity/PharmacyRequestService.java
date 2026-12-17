@@ -28,11 +28,6 @@ public class PharmacyRequestService {
 
     @Transactional
     public Intent createIntent(String requestId, long activityId, long userId, int quantity, int ttlSeconds) {
-        RequestRow existing = findById(requestId);
-        if (existing != null) {
-            ensureSameRequest(existing, activityId, userId, quantity);
-            return new Intent(existing.requestId(), existing.status(), false);
-        }
         ActivityRow activity = jdbc.query("SELECT status,per_user_limit,start_at,end_at FROM seckill_activity WHERE id=?",
                         (rs, rowNum) -> new ActivityRow(rs.getString("status"), rs.getInt("per_user_limit"),
                                 rs.getObject("start_at", LocalDateTime.class), rs.getObject("end_at", LocalDateTime.class)),
@@ -47,15 +42,17 @@ public class PharmacyRequestService {
         }
         LocalDateTime expiresAt = now.plusSeconds(ttlSeconds);
         try {
+            // Insert-first: the common path avoids a pre-check SELECT; the primary key and
+            // uk_request_activity_user constraints arbitrate idempotent replays and duplicates.
             jdbc.update("INSERT INTO seckill_request(request_id,activity_id,user_id,quantity,status,reservation_state,expires_at) " +
                             "VALUES (?,?,?,?,'INITIALIZING','NONE',?)",
                     requestId, activityId, userId, quantity, expiresAt);
-            return new Intent(requestId, "INITIALIZING", true);
+            return new Intent(requestId, "INITIALIZING", true, expiresAt);
         } catch (DuplicateKeyException duplicate) {
             RequestRow sameRequest = findById(requestId);
             if (sameRequest != null) {
                 ensureSameRequest(sameRequest, activityId, userId, quantity);
-                return new Intent(sameRequest.requestId(), sameRequest.status(), false);
+                return new Intent(sameRequest.requestId(), sameRequest.status(), false, expiresAt);
             }
             throw new IllegalArgumentException("该用户已预约过此活动", duplicate);
         }
@@ -68,26 +65,37 @@ public class PharmacyRequestService {
         if (request == null) {
             throw new IllegalArgumentException("预约请求不存在");
         }
-        if ("INITIALIZING".equals(request.status())) {
-            int changed = jdbc.update("UPDATE seckill_request SET status='PROCESSING',reservation_state='RESERVED' " +
-                            "WHERE request_id=? AND status='INITIALIZING'",
-                    requestId);
-            if (changed == 1) {
-                Map<String, Object> payload = Map.of("requestId", request.requestId(),
-                        "activityId", request.activityId(), "userId", request.userId(),
-                        "quantity", request.quantity());
-                try {
-                    jdbc.update("INSERT INTO outbox_event(id,dedupe_key,aggregate_type,aggregate_id,event_type,payload) " +
-                                    "VALUES (?,?,?,?,?,?)",
-                            UUID.randomUUID().toString(), "seckill-requested:" + requestId,
-                            "SECKILL_REQUEST", requestId, "pharmacy.seckill.requested.v1",
-                            objectMapper.writeValueAsString(payload));
-                } catch (JsonProcessingException ex) {
-                    throw new IllegalStateException("预约事件序列化失败", ex);
-                }
+        return recordAccepted(requestId, request.activityId(), request.userId(), request.quantity(), null);
+    }
+
+    /**
+     * Hot-path variant: caller already knows the request fields, so acceptance is one
+     * conditional UPDATE plus the Outbox INSERT, with no SELECT ... FOR UPDATE and no
+     * follow-up SELECT. The conditional update is the arbitration point when the
+     * request thread races the recovery job; only the winner inserts the Outbox event
+     * (the dedupe_key unique constraint is the second line of defence).
+     */
+    @Transactional
+    public RequestView recordAccepted(String requestId, long activityId, long userId, int quantity,
+                                      LocalDateTime expiresAt) {
+        int changed = jdbc.update("UPDATE seckill_request SET status='PROCESSING',reservation_state='RESERVED' " +
+                        "WHERE request_id=? AND status='INITIALIZING'",
+                requestId);
+        if (changed == 1) {
+            Map<String, Object> payload = Map.of("requestId", requestId,
+                    "activityId", activityId, "userId", userId, "quantity", quantity);
+            try {
+                jdbc.update("INSERT INTO outbox_event(id,dedupe_key,aggregate_type,aggregate_id,event_type,payload) " +
+                                "VALUES (?,?,?,?,?,?)",
+                        UUID.randomUUID().toString(), "seckill-requested:" + requestId,
+                        "SECKILL_REQUEST", requestId, "pharmacy.seckill.requested.v1",
+                        objectMapper.writeValueAsString(payload));
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("预约事件序列化失败", ex);
             }
+            return new RequestView(requestId, activityId, userId, quantity, "PROCESSING", null, null, expiresAt);
         }
-        return getRequest(requestId, request.userId());
+        return getRequest(requestId, userId);
     }
 
     @Transactional
@@ -96,6 +104,19 @@ public class PharmacyRequestService {
                         "WHERE request_id=? AND status='INITIALIZING'",
                 failureCode, requestId);
         return getRequest(requestId, null);
+    }
+
+    /** Hot-path variant of {@link #rejectInitializing(String, String)} without the follow-up SELECT. */
+    @Transactional
+    public RequestView rejectInitializing(String requestId, String failureCode, long activityId,
+                                          long userId, int quantity, LocalDateTime expiresAt) {
+        int changed = jdbc.update("UPDATE seckill_request SET status='FAILED',failure_code=? " +
+                        "WHERE request_id=? AND status='INITIALIZING'",
+                failureCode, requestId);
+        if (changed == 1) {
+            return new RequestView(requestId, activityId, userId, quantity, "FAILED", null, failureCode, expiresAt);
+        }
+        return getRequest(requestId, userId);
     }
 
     @Transactional(readOnly = true)
@@ -115,15 +136,27 @@ public class PharmacyRequestService {
 
     @Transactional(readOnly = true)
     public List<RequestCandidate> findRecoveryCandidates(int limit) {
+        return findRecoveryCandidates(limit, 30);
+    }
+
+    /**
+     * INITIALIZING rows younger than the grace period are almost always in-flight
+     * requests whose thread is between createIntent and recordAccepted; treating
+     * them as crash orphans makes the recovery job race the request thread and
+     * adds lock contention under load. Only stale INITIALIZING rows are recovered.
+     */
+    @Transactional(readOnly = true)
+    public List<RequestCandidate> findRecoveryCandidates(int limit, int initializingGraceSeconds) {
         LocalDateTime now = LocalDateTime.now(BUSINESS_ZONE);
+        LocalDateTime initializingBefore = now.minusSeconds(Math.max(0, initializingGraceSeconds));
         return jdbc.query("SELECT request_id,activity_id,user_id,quantity,status,reservation_state,expires_at " +
-                        "FROM seckill_request WHERE status='INITIALIZING' OR " +
+                        "FROM seckill_request WHERE (status='INITIALIZING' AND created_at<=?) OR " +
                         "(status='PROCESSING' AND expires_at<=?) OR reservation_state='RELEASE_PENDING' " +
                         "ORDER BY expires_at LIMIT ?",
                 (rs, rowNum) -> new RequestCandidate(rs.getString("request_id"), rs.getLong("activity_id"),
                         rs.getLong("user_id"), rs.getInt("quantity"), rs.getString("status"),
                         rs.getString("reservation_state"), rs.getObject("expires_at", LocalDateTime.class)),
-                now, limit);
+                initializingBefore, now, limit);
     }
 
     @Transactional
@@ -183,16 +216,21 @@ public class PharmacyRequestService {
                 "SELECT a.id AS activity_id, a.remaining_qty AS db_remaining_qty, " +
                         "COALESCE((SELECT SUM(r.quantity) FROM seckill_request r " +
                         "WHERE r.activity_id=a.id AND r.status='PROCESSING' AND r.reservation_state='RESERVED'), 0) " +
-                        "AS in_flight_reserved_qty " +
+                        "AS in_flight_reserved_qty, " +
+                        "COALESCE((SELECT SUM(r.quantity) FROM seckill_request r " +
+                        "WHERE r.activity_id=a.id AND r.status='INITIALIZING'), 0) " +
+                        "AS initializing_qty " +
                         "FROM seckill_activity a WHERE a.status='PUBLISHED'",
                 (rs, rowNum) -> new ActivityStockSnapshot(
                         rs.getLong("activity_id"),
                         rs.getInt("db_remaining_qty"),
-                        rs.getInt("in_flight_reserved_qty")));
+                        rs.getInt("in_flight_reserved_qty"),
+                        rs.getInt("initializing_qty")));
     }
 
-    public record Intent(String requestId, String status, boolean created) { }
-    public record ActivityStockSnapshot(long activityId, int dbRemainingQty, int inFlightRedisReservedQty) { }
+    public record Intent(String requestId, String status, boolean created, LocalDateTime expiresAt) { }
+    public record ActivityStockSnapshot(long activityId, int dbRemainingQty, int inFlightRedisReservedQty,
+                                        int initializingQty) { }
     public record RequestView(String requestId, long activityId, long userId, int quantity,
                               String status, String orderNo, String failureCode, LocalDateTime expiresAt) { }
     public record RequestCandidate(String requestId, long activityId, long userId, int quantity,

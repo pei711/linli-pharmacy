@@ -7,8 +7,10 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 @Slf4j
@@ -20,48 +22,95 @@ public class OutboxRelay {
     private final String owner = "outbox-" + UUID.randomUUID();
     private final String requestTopic;
     private final String orderTopic;
+    private final int batchSize;
+    private final int maxRoundsPerRun;
 
     public OutboxRelay(OutboxStore store, KafkaTemplate<String, String> kafka,
                       @Value("${app.pharmacy.seckill.requested-topic:pharmacy-seckill-requested}") String requestTopic,
-                      @Value("${app.pharmacy.seckill.order-topic:pharmacy-order-events}") String orderTopic) {
+                      @Value("${app.pharmacy.seckill.order-topic:pharmacy-order-events}") String orderTopic,
+                      @Value("${app.pharmacy.seckill.outbox-relay-batch-size:200}") int batchSize,
+                      @Value("${app.pharmacy.seckill.outbox-relay-max-rounds:50}") int maxRoundsPerRun) {
         this.store = store;
         this.kafka = kafka;
         this.requestTopic = requestTopic;
         this.orderTopic = orderTopic;
+        this.batchSize = Math.max(1, batchSize);
+        this.maxRoundsPerRun = Math.max(1, maxRoundsPerRun);
     }
 
-    @Scheduled(fixedDelayString = "${app.pharmacy.seckill.outbox-relay-delay-ms:1000}")
+    /**
+     * Drain the outbox in batches. Each batch is published inside a single Kafka
+     * transaction and marked SENT with one UPDATE after the transaction commits,
+     * so delivery stays at-least-once: a crash between commit and markSent causes
+     * redelivery, which the idempotent consumer absorbs. Previously this relay
+     * claimed 20 events per second and opened one Kafka transaction plus one
+     * MySQL transaction per event, capping order creation at roughly 20/s
+     * regardless of entry throughput (see docs/PERFORMANCE_BENCHMARK.md).
+     */
+    @Scheduled(fixedDelayString = "${app.pharmacy.seckill.outbox-relay-delay-ms:200}")
     public void relay() {
-        final List<OutboxStore.OutboxEvent> events;
-        try {
-            events = store.claim(20, owner);
-        } catch (RuntimeException ex) {
-            log.error("领取药房 Outbox 事件失败", ex);
-            return;
-        }
-        for (OutboxStore.OutboxEvent event : events) {
+        for (int round = 0; round < maxRoundsPerRun; round++) {
+            final List<OutboxStore.OutboxEvent> events;
             try {
-                String topic = switch (event.eventType()) {
-                    case "pharmacy.seckill.requested.v1" -> requestTopic;
-                    case "pharmacy.order.cancelled.v1" -> orderTopic;
-                    default -> throw new IllegalArgumentException("Unsupported Outbox event type: " + event.eventType());
-                };
-                kafka.executeInTransaction(operations -> {
+                events = store.claim(batchSize, owner);
+            } catch (RuntimeException ex) {
+                log.error("领取药房 Outbox 事件失败", ex);
+                return;
+            }
+            if (events.isEmpty()) {
+                return;
+            }
+            List<OutboxStore.OutboxEvent> publishable = new ArrayList<>(events.size());
+            for (OutboxStore.OutboxEvent event : events) {
+                if (topicFor(event) == null) {
+                    store.markFailed(event, owner,
+                            new IllegalArgumentException("Unsupported Outbox event type: " + event.eventType()));
+                } else {
+                    publishable.add(event);
+                }
+            }
+            if (!publishable.isEmpty()) {
+                publishBatch(publishable);
+            }
+            if (events.size() < batchSize) {
+                return;
+            }
+        }
+    }
+
+    private void publishBatch(List<OutboxStore.OutboxEvent> events) {
+        try {
+            kafka.executeInTransaction(operations -> {
+                List<Future<?>> futures = new ArrayList<>(events.size());
+                for (OutboxStore.OutboxEvent event : events) {
+                    futures.add(operations.send(topicFor(event), event.aggregateId(), event.payload()));
+                }
+                for (Future<?> future : futures) {
                     try {
-                        operations.send(topic, event.aggregateId(), event.payload()).get(10, TimeUnit.SECONDS);
+                        future.get(10, TimeUnit.SECONDS);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
-                        throw new IllegalStateException("Interrupted while publishing Outbox event", interrupted);
+                        throw new IllegalStateException("Interrupted while publishing Outbox batch", interrupted);
                     } catch (Exception sendFailure) {
-                        throw new IllegalStateException("Failed to publish Outbox event", sendFailure);
+                        throw new IllegalStateException("Failed to publish Outbox batch", sendFailure);
                     }
-                    return null;
-                });
-                store.markSent(event.id(), owner);
-            } catch (Exception ex) {
-                log.error("Outbox 发送失败 eventId={} attempt={}", event.id(), event.attemptCount() + 1, ex);
+                }
+                return null;
+            });
+            store.markSentBatch(events.stream().map(OutboxStore.OutboxEvent::id).toList(), owner);
+        } catch (Exception ex) {
+            log.error("Outbox 批量发送失败 batchSize={}", events.size(), ex);
+            for (OutboxStore.OutboxEvent event : events) {
                 store.markFailed(event, owner, ex);
             }
         }
+    }
+
+    private String topicFor(OutboxStore.OutboxEvent event) {
+        return switch (event.eventType()) {
+            case "pharmacy.seckill.requested.v1" -> requestTopic;
+            case "pharmacy.order.cancelled.v1" -> orderTopic;
+            default -> null;
+        };
     }
 }

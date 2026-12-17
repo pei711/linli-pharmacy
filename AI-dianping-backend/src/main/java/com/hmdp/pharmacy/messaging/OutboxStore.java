@@ -30,11 +30,35 @@ public class OutboxStore {
                 (rs, rowNum) -> new OutboxEvent(rs.getString("id"), rs.getString("dedupe_key"),
                         rs.getString("aggregate_type"), rs.getString("aggregate_id"), rs.getString("event_type"),
                         rs.getString("payload"), rs.getInt("attempt_count")), now, leaseBefore, limit);
-        for (OutboxEvent event : events) {
-            jdbc.update("UPDATE outbox_event SET status='CLAIMED',locked_by=?,locked_at=? WHERE id=?",
-                    owner, now, event.id());
+        if (!events.isEmpty()) {
+            // One UPDATE for the whole claimed batch instead of one round-trip per event.
+            String placeholders = String.join(",", java.util.Collections.nCopies(events.size(), "?"));
+            Object[] args = new Object[events.size() + 2];
+            args[0] = owner;
+            args[1] = now;
+            for (int i = 0; i < events.size(); i++) {
+                args[i + 2] = events.get(i).id();
+            }
+            jdbc.update("UPDATE outbox_event SET status='CLAIMED',locked_by=?,locked_at=? WHERE id IN ("
+                    + placeholders + ")", args);
         }
         return events;
+    }
+
+    @Transactional
+    public void markSentBatch(List<String> eventIds, String owner) {
+        if (eventIds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(eventIds.size(), "?"));
+        Object[] args = new Object[eventIds.size() + 2];
+        args[0] = LocalDateTime.now(BUSINESS_ZONE);
+        args[1] = owner;
+        for (int i = 0; i < eventIds.size(); i++) {
+            args[i + 2] = eventIds.get(i);
+        }
+        jdbc.update("UPDATE outbox_event SET status='SENT',sent_at=?,locked_by=NULL,locked_at=NULL,last_error=NULL "
+                + "WHERE status='CLAIMED' AND locked_by=? AND id IN (" + placeholders + ")", args);
     }
 
     @Transactional

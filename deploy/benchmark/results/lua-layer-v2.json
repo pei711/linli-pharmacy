@@ -1,0 +1,559 @@
+[
+ {
+  "elapsed_s": 3.1305274963378906,
+  "qps": 19166.099026502194,
+  "codes": {
+   "0": 60000
+  },
+  "name": "lua2-ample-b1",
+  "buckets": 1,
+  "stock": 10000000,
+  "requests": 60000,
+  "quantity": 1,
+  "accepted": 60000,
+  "mirror": 9940000,
+  "bucket_vals": [],
+  "bucket_sum": null,
+  "redis_cpu_s": 3.024,
+  "evalsha_calls": 60000,
+  "evalsha_usec_per_call": 37.86,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   19166,
+   19198,
+   13876
+  ],
+  "lua_us_runs": [
+   37.86,
+   37.12,
+   55.61
+  ]
+ },
+ {
+  "elapsed_s": 6.090576648712158,
+  "qps": 9851.283952347418,
+  "codes": {
+   "0": 60000
+  },
+  "name": "lua2-ample-b4",
+  "buckets": 4,
+  "stock": 10000000,
+  "requests": 60000,
+  "quantity": 1,
+  "accepted": 60000,
+  "mirror": 9940000,
+  "bucket_vals": [
+   2484998,
+   2485002,
+   2485002,
+   2484998
+  ],
+  "bucket_sum": 9940000,
+  "redis_cpu_s": 3.791,
+  "evalsha_calls": 60000,
+  "evalsha_usec_per_call": 71.53,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   9851,
+   9321,
+   12987
+  ],
+  "lua_us_runs": [
+   73.75,
+   71.53,
+   51.17
+  ]
+ },
+ {
+  "elapsed_s": 3.7505643367767334,
+  "qps": 16057.453493133104,
+  "codes": {
+   "0": 60000
+  },
+  "name": "lua2-ample-b8",
+  "buckets": 8,
+  "stock": 10000000,
+  "requests": 60000,
+  "quantity": 1,
+  "accepted": 60000,
+  "mirror": 9940000,
+  "bucket_vals": [
+   1242497,
+   1242496,
+   1242496,
+   1242497,
+   1242501,
+   1242506,
+   1242506,
+   1242501
+  ],
+  "bucket_sum": 9940000,
+  "redis_cpu_s": 3.664,
+  "evalsha_calls": 60000,
+  "evalsha_usec_per_call": 43.06,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   15998,
+   16152,
+   16057
+  ],
+  "lua_us_runs": [
+   44.14,
+   43.06,
+   42.74
+  ]
+ },
+ {
+  "elapsed_s": 3.977060556411743,
+  "qps": 9441.699256627,
+  "codes": {
+   "0": 60000
+  },
+  "name": "lua2-ample-b16",
+  "buckets": 16,
+  "stock": 10000000,
+  "requests": 60000,
+  "quantity": 1,
+  "accepted": 60000,
+  "mirror": 9940000,
+  "bucket_vals": [
+   621496,
+   621540,
+   621540,
+   621496,
+   621416,
+   621311,
+   621195,
+   621085,
+   621001,
+   620956,
+   620956,
+   621001,
+   621085,
+   621195,
+   621311,
+   621416
+  ],
+  "bucket_sum": 9940000,
+  "redis_cpu_s": 3.832,
+  "evalsha_calls": 60000,
+  "evalsha_usec_per_call": 64.63,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   15087,
+   9442,
+   7896
+  ],
+  "lua_us_runs": [
+   44.2,
+   64.63,
+   81.67
+  ]
+ },
+ {
+  "elapsed_s": 1.2626760005950928,
+  "qps": 15839.376047833412,
+  "codes": {
+   "0": 1000,
+   "3": 19000
+  },
+  "name": "lua2-tail-b1",
+  "buckets": 1,
+  "stock": 1000,
+  "requests": 20000,
+  "quantity": 1,
+  "accepted": 1000,
+  "mirror": 0,
+  "bucket_vals": [],
+  "bucket_sum": null,
+  "redis_cpu_s": 0.785,
+  "evalsha_calls": 20000,
+  "evalsha_usec_per_call": 42.59,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   15839,
+   16729,
+   15789
+  ],
+  "lua_us_runs": [
+   42.23,
+   42.59,
+   45.6
+  ]
+ },
+ {
+  "elapsed_s": 1.4923136234283447,
+  "qps": 13402.008589892313,
+  "codes": {
+   "0": 1000,
+   "3": 19000
+  },
+  "name": "lua2-tail-b4",
+  "buckets": 4,
+  "stock": 1000,
+  "requests": 20000,
+  "quantity": 1,
+  "accepted": 1000,
+  "mirror": 0,
+  "bucket_vals": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "bucket_sum": 0,
+  "redis_cpu_s": 0.775,
+  "evalsha_calls": 20000,
+  "evalsha_usec_per_call": 53.34,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   13402,
+   13453,
+   12604
+  ],
+  "lua_us_runs": [
+   57.82,
+   53.01,
+   53.34
+  ]
+ },
+ {
+  "elapsed_s": 1.7129292488098145,
+  "qps": 12320.559243524318,
+  "codes": {
+   "0": 1000,
+   "3": 19000
+  },
+  "name": "lua2-tail-b8",
+  "buckets": 8,
+  "stock": 1000,
+  "requests": 20000,
+  "quantity": 1,
+  "accepted": 1000,
+  "mirror": 0,
+  "bucket_vals": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "bucket_sum": 0,
+  "redis_cpu_s": 0.962,
+  "evalsha_calls": 20000,
+  "evalsha_usec_per_call": 56.72,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   11676,
+   12372,
+   12321
+  ],
+  "lua_us_runs": [
+   57.51,
+   56.72,
+   49.14
+  ]
+ },
+ {
+  "elapsed_s": 2.6130597591400146,
+  "qps": 8774.823062262418,
+  "codes": {
+   "0": 1000,
+   "3": 19000
+  },
+  "name": "lua2-tail-b16",
+  "buckets": 16,
+  "stock": 1000,
+  "requests": 20000,
+  "quantity": 1,
+  "accepted": 1000,
+  "mirror": 0,
+  "bucket_vals": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "bucket_sum": 0,
+  "redis_cpu_s": 1.546,
+  "evalsha_calls": 20000,
+  "evalsha_usec_per_call": 78.5,
+  "oversell": 0,
+  "undersell": 0,
+  "qps_runs": [
+   7654,
+   8804,
+   8775
+  ],
+  "lua_us_runs": [
+   82.84,
+   78.5,
+   72.3
+  ]
+ },
+ {
+  "elapsed_s": 0.29347801208496094,
+  "qps": 6814.82059180981,
+  "codes": {
+   "0": 1280,
+   "3": 720
+  },
+  "name": "lua2-fragfair-b1",
+  "buckets": 1,
+  "stock": 6400,
+  "requests": 2000,
+  "quantity": 5,
+  "accepted": 1280,
+  "mirror": 0,
+  "bucket_vals": [],
+  "bucket_sum": null,
+  "redis_cpu_s": 0.184,
+  "evalsha_calls": 2000,
+  "evalsha_usec_per_call": 85.74,
+  "oversell": 0,
+  "undersell": 0
+ },
+ {
+  "elapsed_s": 0.19735503196716309,
+  "qps": 10134.02080537156,
+  "codes": {
+   "0": 1277,
+   "3": 723
+  },
+  "name": "lua2-fragfair-b4",
+  "buckets": 4,
+  "stock": 6400,
+  "requests": 2000,
+  "quantity": 5,
+  "accepted": 1277,
+  "mirror": 15,
+  "bucket_vals": [
+   3,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 15,
+  "redis_cpu_s": 0.12,
+  "evalsha_calls": 2000,
+  "evalsha_usec_per_call": 39.5,
+  "oversell": 0,
+  "undersell": 15
+ },
+ {
+  "elapsed_s": 0.2937464714050293,
+  "qps": 6808.592424731873,
+  "codes": {
+   "0": 1274,
+   "3": 726
+  },
+  "name": "lua2-fragfair-b8",
+  "buckets": 8,
+  "stock": 6400,
+  "requests": 2000,
+  "quantity": 5,
+  "accepted": 1274,
+  "mirror": 30,
+  "bucket_vals": [
+   2,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 30,
+  "redis_cpu_s": 0.178,
+  "evalsha_calls": 2000,
+  "evalsha_usec_per_call": 119.27,
+  "oversell": 0,
+  "undersell": 30
+ },
+ {
+  "elapsed_s": 0.2762267589569092,
+  "qps": 7240.428145167485,
+  "codes": {
+   "0": 1268,
+   "3": 732
+  },
+  "name": "lua2-fragfair-b16",
+  "buckets": 16,
+  "stock": 6400,
+  "requests": 2000,
+  "quantity": 5,
+  "accepted": 1268,
+  "mirror": 60,
+  "bucket_vals": [
+   0,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 60,
+  "redis_cpu_s": 0.149,
+  "evalsha_calls": 2000,
+  "evalsha_usec_per_call": 85.86,
+  "oversell": 0,
+  "undersell": 60
+ },
+ {
+  "elapsed_s": 0.05735588073730469,
+  "qps": 3487.000764856506,
+  "codes": {
+   "3": 200
+  },
+  "name": "lua2-fragextreme-b4",
+  "buckets": 4,
+  "stock": 16,
+  "requests": 200,
+  "quantity": 5,
+  "accepted": 0,
+  "mirror": 16,
+  "bucket_vals": [
+   4,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 16,
+  "redis_cpu_s": 0.015,
+  "evalsha_calls": 200,
+  "evalsha_usec_per_call": 52.92,
+  "oversell": 0,
+  "undersell": 16
+ },
+ {
+  "elapsed_s": 0.010711908340454102,
+  "qps": 18670.80949943244,
+  "codes": {
+   "3": 200
+  },
+  "name": "lua2-fragextreme-b8",
+  "buckets": 8,
+  "stock": 32,
+  "requests": 200,
+  "quantity": 5,
+  "accepted": 0,
+  "mirror": 32,
+  "bucket_vals": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 32,
+  "redis_cpu_s": 0.012,
+  "evalsha_calls": 200,
+  "evalsha_usec_per_call": 38.42,
+  "oversell": 0,
+  "undersell": 32
+ },
+ {
+  "elapsed_s": 0.04747152328491211,
+  "qps": 4213.052081763849,
+  "codes": {
+   "3": 200
+  },
+  "name": "lua2-fragextreme-b16",
+  "buckets": 16,
+  "stock": 64,
+  "requests": 200,
+  "quantity": 5,
+  "accepted": 0,
+  "mirror": 64,
+  "bucket_vals": [
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ],
+  "bucket_sum": 64,
+  "redis_cpu_s": 0.014,
+  "evalsha_calls": 200,
+  "evalsha_usec_per_call": 177.22,
+  "oversell": 0,
+  "undersell": 64
+ },
+ {
+  "name": "lua2-release-retry-b1",
+  "buckets": 1,
+  "after_reserve_mirror": 0,
+  "after_release_mirror": 100,
+  "after_release_buckets": [],
+  "re_reserve_accepted": 100,
+  "final_mirror": 0,
+  "final_buckets": []
+ },
+ {
+  "name": "lua2-release-retry-b4",
+  "buckets": 4,
+  "after_reserve_mirror": 0,
+  "after_release_mirror": 100,
+  "after_release_buckets": [
+   25,
+   25,
+   25,
+   25
+  ],
+  "re_reserve_accepted": 100,
+  "final_mirror": 0,
+  "final_buckets": [
+   0,
+   0,
+   0,
+   0
+  ]
+ }
+]

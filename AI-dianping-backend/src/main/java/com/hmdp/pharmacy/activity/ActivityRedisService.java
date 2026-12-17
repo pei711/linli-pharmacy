@@ -16,7 +16,18 @@ import java.util.List;
 @Service
 @ConditionalOnProperty(name = "app.pharmacy.seckill.enabled", havingValue = "true")
 public class ActivityRedisService {
-    public static final int DEFAULT_STOCK_BUCKETS = 4;
+    /**
+     * Default 1 (single stock key). The 2026-12-17 benchmark
+     * (docs/PERFORMANCE_BENCHMARK.md) compared 1/4/8/16 buckets: on a single
+     * Redis instance the Lua script is serialized anyway and every request
+     * also touches the total-stock mirror key, so bucketing bought no
+     * full-link throughput, cost extra Lua time in tail contention, and
+     * introduced fragmentation under-selling for multi-quantity purchases.
+     * The bucketing mechanism stays configurable
+     * (app.pharmacy.seckill.stock-buckets) for a future Redis Cluster
+     * layout where buckets can land on different slots/nodes.
+     */
+    public static final int DEFAULT_STOCK_BUCKETS = 1;
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DefaultRedisScript<Long> INIT_SCRIPT = new DefaultRedisScript<>();
     private static final DefaultRedisScript<Long> COMPLETE_SCRIPT = new DefaultRedisScript<>();

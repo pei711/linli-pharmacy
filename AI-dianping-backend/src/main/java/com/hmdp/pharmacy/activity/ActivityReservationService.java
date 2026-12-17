@@ -147,7 +147,7 @@ public class ActivityReservationService {
                     throw new IllegalStateException("预约故障注入暂停被中断", ex);
                 }
             }
-            return requests.recordAccepted(requestId);
+            return requests.recordAccepted(requestId, activityId, user.getId(), quantity, intent.expiresAt());
         }
 
         String failure = switch (code.intValue()) {
@@ -159,7 +159,7 @@ public class ActivityReservationService {
             case 7 -> "RATE_LIMITED";
             default -> "INVALID_OR_INCONSISTENT";
         };
-        return requests.rejectInitializing(requestId, failure);
+        return requests.rejectInitializing(requestId, failure, activityId, user.getId(), quantity, intent.expiresAt());
     }
 
     private PharmacyRequestService.RequestView fallbackToDbOptimisticReserve(

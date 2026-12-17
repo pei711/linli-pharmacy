@@ -22,9 +22,16 @@ public class PharmacyKafkaConfiguration {
     public ConcurrentKafkaListenerContainerFactory<String, String> pharmacyKafkaListenerContainerFactory(
             ConsumerFactory<String, String> consumerFactory,
             KafkaTemplate<String, String> kafkaTemplate,
-            @Value("${app.pharmacy.seckill.requested-topic:pharmacy-seckill-requested}") String topic) {
+            @Value("${app.pharmacy.seckill.requested-topic:pharmacy-seckill-requested}") String topic,
+            @Value("${app.pharmacy.seckill.consumer-concurrency:3}") int consumerConcurrency) {
         ConcurrentKafkaListenerContainerFactory<String, String> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
+        // Match the requested topic's partition count so order creation is not
+        // serialized on a single consumer thread; per-request idempotency in
+        // MySQL (status transition + unique request_id) makes parallel
+        // consumption safe. FEFO batch row locks still serialize allocation
+        // for a single activity, which the benchmark quantifies.
+        factory.setConcurrency(Math.max(1, consumerConcurrency));
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate,
                 (record, exception) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
